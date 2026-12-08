@@ -23,6 +23,28 @@ logger = logging.getLogger("root_logger")
 gdal.UseExceptions()
 
 
+def _ogr_memory_driver():
+    """
+    Return GDAL's in-memory OGR vector driver.
+
+    GDAL 3.11 merged the vector "Memory" driver into "MEM" ("Memory" is a
+    deprecated alias there). Before 3.11, "MEM" is raster-only and the
+    vector driver is "Memory". "MEM" is tried first so GDAL 3.11+ does not
+    emit a deprecation warning. See issue #56.
+
+    Raises
+    ------
+    RuntimeError
+        If neither driver is available in this GDAL build.
+    """
+    for name in ("MEM", "Memory"):
+        drv = ogr.GetDriverByName(name)
+        if drv is not None:
+            return drv
+    raise RuntimeError("No in-memory OGR vector driver ('MEM' or 'Memory') "
+                       f"is available in GDAL {gdal.__version__}.")
+
+
 def band_stats(band_array: np.ndarray) -> list:
     """
     Return a list containing the min, max, mean, and std of the band array.
@@ -962,6 +984,10 @@ def create_cutline_from_grid(grid_path: str,
         ys = [p[1] for p in pts]
         return (min(xs), min(ys), max(xs), max(ys))
 
+    # Outside the try block below on purpose: if GDAL has no in-memory
+    # vector driver, fail loudly rather than silently skipping the cutline.
+    vmem_drv = _ogr_memory_driver()
+
     try:
         gdal.UseExceptions()
         ogr.UseExceptions()
@@ -1061,7 +1087,6 @@ def create_cutline_from_grid(grid_path: str,
             mask_band.WriteArray(valid_mask.astype("uint8"))
             mask_band.FlushCache()
 
-            vmem_drv = ogr.GetDriverByName("MEM")
             vmem_ds = vmem_drv.CreateDataSource(f"mem_cutline_{idx}")
             srs = _srs_from_wkt(grid_wkt) if grid_wkt else None
             vmem_lyr = vmem_ds.CreateLayer("cutline", srs=srs, geom_type=ogr.wkbPolygon)
