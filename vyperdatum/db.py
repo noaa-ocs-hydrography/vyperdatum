@@ -1,5 +1,4 @@
 import os
-import platform
 import sqlite3
 import logging
 from typing import Optional, Tuple, Union
@@ -33,8 +32,8 @@ class DB:
         self.db_name = enuPDB.FILE_NAME.value
         self.db_file_path = Path(self.db_dir).joinpath(self.db_name)
 
-        if db_dir != pp.datadir.get_data_dir():
-            self.update_db_path()
+        # Safe to call every time: does nothing if db_dir is already first.
+        self.update_db_path()
         return
 
     def __str__(self):
@@ -59,34 +58,41 @@ class DB:
 
     def update_db_path(self) -> bool:
         """
-        Prepend `self.db_dir` to `pyproj.datadir` which guides the pyproj
-        to first look for the database at `self.db_dir` address.
+        Put `self.db_dir` first in `pyproj.datadir`, so pyproj looks for the
+        database at `self.db_dir` first.
+
+        Idempotent: if `self.db_dir` is already the first entry, nothing
+        changes. Any other copy of `self.db_dir` in the list is removed, so the
+        folder appears exactly once (previously it was prepended again on every
+        `DB()` call, and the list kept growing).
 
         Raises
         -------
         ValueError:
             If `.db_dir` is not set.
-        FileNotFoundError:
-            If the database file is not found.
-
+        RuntimeError:
+            If `self.db_dir` could not be set as the first data directory.
 
         Returns
         -------
         bool:
-            `True` if the `data_dir` is set successfully, otherwise `False`.
+            `True` when `self.db_dir` is the first data directory.
         """
-        try:
-            success = False
-            if not self.db_dir:
-                raise ValueError("Attribute `.db_dir` not specified.")
-            sep = ";" if platform.system() == "Windows" else ":"
-            pp.datadir.set_data_dir(self.db_dir + sep + pp.datadir.get_data_dir())
-            if pp.datadir.get_data_dir().split(sep)[0] != self.db_dir:
-                raise SystemExit("Unable to set the path to the custom PROJ database.")
-            else:
-                success = True
-        finally:
-            return success
+        if not self.db_dir:
+            raise ValueError("Attribute `.db_dir` not specified.")
+
+        def norm(path: str) -> str:
+            return os.path.normcase(os.path.normpath(path))
+
+        target = norm(self.db_dir)
+        parts = [p for p in pp.datadir.get_data_dir().split(os.pathsep) if p]
+        wanted = [self.db_dir] + [p for p in parts if norm(p) != target]
+        if [norm(p) for p in parts] == [norm(p) for p in wanted]:
+            return True                      # already first and only once
+        pp.datadir.set_data_dir(os.pathsep.join(wanted))
+        if norm(pp.datadir.get_data_dir().split(os.pathsep)[0]) != target:
+            raise RuntimeError("Unable to set the path to the custom PROJ database.")
+        return True
 
     def _connect(self) -> Tuple[Optional[object], Optional[object]]:
         """
