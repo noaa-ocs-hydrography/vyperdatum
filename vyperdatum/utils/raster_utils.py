@@ -1,7 +1,5 @@
 import os
 import re
-import sys
-import io
 import pathlib
 import logging
 import json
@@ -1372,6 +1370,30 @@ def clip_raster_to_cutline(input_path: str, cutline_path: str, output_path: str)
         return None
 
 
+def software_versions() -> dict:
+    """
+    Version numbers of the software that made the output, for its metadata.
+
+    Replaces the full ``pyproj.show_versions()`` printout, which also held
+    PROJ's data dir (the vyper_grids network path), the user data dir, the
+    Python executable path and the machine name, so those shipped with
+    products. Only version numbers are returned here.
+    """
+    try:
+        # Edition of the EPSG data inside proj.db, e.g. "v11.022".
+        epsg_version = pp.database.get_database_metadata("EPSG.VERSION")
+    except Exception:
+        # Not available in every pyproj/PROJ build: write null rather than
+        # failing the whole output.
+        epsg_version = None
+    return {"vyperdatum": version("vyperdatum"),
+            "pyproj": pp.__version__,
+            "proj": pp.proj_version_str,
+            "gdal": gdal.__version__,
+            "epsg_database": epsg_version,
+            }
+
+
 def add_vyper_tag(raster_file: str, pipe: str, crs_to: pp.CRS, steps: list) -> None:
     """
     Add a Vyperdatum tag to the raster file to indicate it has been processed.
@@ -1384,12 +1406,9 @@ def add_vyper_tag(raster_file: str, pipe: str, crs_to: pp.CRS, steps: list) -> N
     # pipe = re.sub(r"\s{2,}", " ", pipe).strip()
     to_wkt = crs_to.to_wkt()
     # to_wkt = re.sub(r"\s{2,}", " ", to_wkt).strip()
-    buffer = io.StringIO()
-    sys.stdout = buffer
-    pp.show_versions()
-    sys.stdout = sys.__stdout__
-    pyproj_versions = buffer.getvalue()
-    # pyproj_versions = re.sub(r"\s{2,}", " ", buffer.getvalue()).strip()
+    # Version numbers only; no paths or machine details (see software_versions).
+    # The "pyproj_versions" key is kept so existing readers still find it.
+    pyproj_versions = software_versions()
     crs_h, crs_v = crs_utils.crs_components(crs_to, raise_no_auth=False)
 
     vyper_meta = {"description": ("This file is the output of a transformation pipeline "
