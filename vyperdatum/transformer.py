@@ -29,6 +29,41 @@ logger = logging.getLogger("root_logger")
 gdal.UseExceptions()
 
 
+def pipeline_warp_options(v_shift: bool) -> list:
+    """
+    GDAL warp options for the raster warp that applies the PROJ pipeline
+    (Pass 1, or the single warp when there is no cutline).
+
+    Parameters
+    ----------
+    v_shift: bool
+        True when the pipeline changes heights (a vertical datum step).
+
+    Returns
+    -------
+    list
+        A new list of options for ``gdal.Warp(..., warpOptions=...)``.
+    """
+    options = [
+        # When working out which part of the input is needed, check every
+        # point of a sampling grid (safer for pipelines with grids that have gaps).
+        "SAMPLE_GRID=YES",
+        "SAMPLE_STEPS=ALL",
+        # Decide whether an input cell is empty band by band. With GDAL's
+        # default "unified" NoData (one decision for all bands at once), a
+        # vertical grid that cannot be evaluated near its edge let GDAL fill an
+        # empty input cell with its neighbour's value: data appeared where the
+        # input had none (Xipe, BlueTopo BH47F5K6, cell col 388 / row 796).
+        # Per band, an empty input cell stays empty; cells with data are
+        # transformed exactly as before.
+        "UNIFIED_SRC_NODATA=NO",
+    ]
+    if v_shift:
+        # Let GDAL add the pipeline's vertical shift to each cell value.
+        options.append("APPLY_VERTICAL_SHIFT=YES")
+    return options
+
+
 def _remove_failed_output(output_file: str) -> None:
     """
     Remove the output file of a failed transformation, if there is one.
@@ -987,9 +1022,8 @@ class Transformer():
                                                                          )
             original_input_file = copy.deepcopy(input_file)
             original_metadata = copy.deepcopy(input_metadata)
-            wopt = ["SAMPLE_GRID=YES", "SAMPLE_STEPS=ALL"]
-            if v_shift:
-                wopt.append("APPLY_VERTICAL_SHIFT=YES")
+            # Warp options for the warp that applies the PROJ pipeline.
+            wopt = pipeline_warp_options(v_shift)
 
 
             # if cutline_path and overlap_pct < 50:
