@@ -1,7 +1,5 @@
 import os
 import re
-import sys
-import io
 import pathlib
 import logging
 import json
@@ -1374,17 +1372,19 @@ def clip_raster_to_cutline(input_path: str, cutline_path: str, output_path: str)
 
 def software_versions() -> dict:
     """
-    Version numbers of the software used, for the output metadata.
+    Version numbers of the software that made the output, for its metadata.
 
-    Only versions are reported: no file-system paths, host names or
-    executable locations, so the metadata is safe to ship with products.
-    (This replaces the full `pyproj.show_versions()` printout, which included
-    PROJ's data directory, the user data directory, the Python executable
-    and the machine name.)
+    Replaces the full ``pyproj.show_versions()`` printout, which also held
+    PROJ's data dir (the vyper_grids network path), the user data dir, the
+    Python executable path and the machine name, so those shipped with
+    products. Only version numbers are returned here.
     """
     try:
+        # Edition of the EPSG data inside proj.db, e.g. "v11.022".
         epsg_version = pp.database.get_database_metadata("EPSG.VERSION")
     except Exception:
+        # Not available in every pyproj/PROJ build: write null rather than
+        # failing the whole output.
         epsg_version = None
     return {"vyperdatum": version("vyperdatum"),
             "pyproj": pp.__version__,
@@ -1392,17 +1392,6 @@ def software_versions() -> dict:
             "gdal": gdal.__version__,
             "epsg_database": epsg_version,
             }
-
-
-def strip_grid_folders(pipe: str) -> str:
-    """
-    Keep only the file name of every grid in a PROJ pipeline string
-    (``+grids=/some/folder/x.tif`` -> ``+grids=x.tif``), so no
-    file-system path is written to the output metadata.
-    """
-    if not pipe:
-        return pipe
-    return re.sub(r"(\+grids=)\S*[\\/]", r"\1", pipe)
 
 
 def add_vyper_tag(raster_file: str, pipe: str, crs_to: pp.CRS, steps: list) -> None:
@@ -1417,7 +1406,8 @@ def add_vyper_tag(raster_file: str, pipe: str, crs_to: pp.CRS, steps: list) -> N
     # pipe = re.sub(r"\s{2,}", " ", pipe).strip()
     to_wkt = crs_to.to_wkt()
     # to_wkt = re.sub(r"\s{2,}", " ", to_wkt).strip()
-    pipe = strip_grid_folders(pipe)
+    # Version numbers only; no paths or machine details (see software_versions).
+    # The "pyproj_versions" key is kept so existing readers still find it.
     pyproj_versions = software_versions()
     crs_h, crs_v = crs_utils.crs_components(crs_to, raise_no_auth=False)
 
