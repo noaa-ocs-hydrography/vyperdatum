@@ -20,7 +20,8 @@ from vyperdatum.utils.raster_utils import (raster_metadata,
                                            overwrite_with_original,
                                            apply_nbs_band_standards,
                                            add_vyper_tag,
-                                           create_cutline_from_grid)
+                                           create_cutline_from_grid,
+                                           keep_input_nodata)
 from vyperdatum.utils.vdatum_rest_utils import vdatum_cross_validate
 from vyperdatum.drivers import vrbag, laz, npz, pdal_based, gparq, xyz
 from vyperdatum.pipeline import nwld_ITRF2020_steps, nwld_NAD832011_steps
@@ -1215,6 +1216,11 @@ class Transformer():
             # overwrite_with_original falls back to GDAL resampling and
             # logs a warning (see its docstring).
             overwrite_with_original(original_input_file, output_file)
+
+            # Safety net: a vertical datum change must never add data. Wherever
+            # the input elevation is NoData, the output elevation is made NoData
+            # too (same pixel grid, GeoTIFF only; logs a warning if it fixes any).
+            keep_input_nodata(original_input_file, output_file)
 
             update_raster_wkt(output_file, self.crs_to.to_wkt())
             apply_nbs_band_standards(output_file)

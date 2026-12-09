@@ -565,6 +565,91 @@ def update_raster_wkt(input_file: str, wkt: str) -> None:
     return
 
 
+def _elevation_band_index(ds) -> int:
+    """Index of the band described as elevation/DEM; band 1 if none is."""
+    for i in range(1, ds.RasterCount + 1):
+        if (ds.GetRasterBand(i).GetDescription() or "").strip().lower() in ("elevation", "dem"):
+            return i
+    return 1
+
+
+def keep_input_nodata(input_file: str, output_file: str, rows_per_chunk: int = 1024) -> int:
+    """
+    Safety net for vertical datum changes: wherever the input elevation is
+    NoData, make the output elevation NoData too.
+
+    A vertical datum change moves heights; it must never create data where the
+    input has none. The warp options (see ``pipeline_warp_options``) already
+    keep empty input cells empty; this check guarantees it whatever the GDAL
+    version, and logs a warning if it ever has to fix a cell.
+
+    Only applies when the output is a GeoTIFF on exactly the same pixel grid as
+    the input (same size and geotransform), so cells match one to one.
+    Otherwise it changes nothing and returns 0. Cells that have data in the
+    input but NoData in the output (e.g. outside the datum grid) are left as
+    they are. The output file is updated in place.
+
+    Parameters
+    ----------
+    input_file: str
+        The original input raster.
+    output_file: str
+        The transformed raster, updated in place.
+    rows_per_chunk: int, default=1024
+        Rows read at a time, to keep memory use small on large rasters.
+
+    Returns
+    -------
+    int
+        Number of output cells set to NoData (0 when nothing needed fixing).
+    """
+    ds_in = gdal.Open(input_file, gdal.GA_ReadOnly)
+    ds_out = gdal.Open(output_file, gdal.GA_Update)
+    try:
+        if ds_out.GetDriver().ShortName != "GTiff":
+            logger.info(f"keep_input_nodata: skipped, output is not a GeoTIFF ({output_file}).")
+            return 0
+        same_size = (ds_in.RasterXSize, ds_in.RasterYSize) == (ds_out.RasterXSize, ds_out.RasterYSize)
+        same_grid = np.allclose(ds_in.GetGeoTransform(), ds_out.GetGeoTransform(), rtol=0, atol=1e-9)
+        if not (same_size and same_grid):
+            logger.info("keep_input_nodata: skipped, input and output are not on the same pixel grid.")
+            return 0
+
+        band_in = ds_in.GetRasterBand(_elevation_band_index(ds_in))
+        band_out = ds_out.GetRasterBand(_elevation_band_index(ds_out))
+        nodata_in = band_in.GetNoDataValue()
+        nodata_out = band_out.GetNoDataValue()
+        if nodata_out is None:
+            nodata_out = np.nan          # output elevation is float32; NaN marks empty
+
+        def empty(a, nodata):
+            # NaN is always empty; a numeric NoData value is empty too.
+            e = np.isnan(a)
+            if nodata is not None and not np.isnan(nodata):
+                e |= a == nodata
+            return e
+
+        changed = 0
+        width, height = ds_in.RasterXSize, ds_in.RasterYSize
+        for row in range(0, height, rows_per_chunk):
+            n = min(rows_per_chunk, height - row)
+            a_in = band_in.ReadAsArray(0, row, width, n).astype("float64")
+            a_out = band_out.ReadAsArray(0, row, width, n)
+            # empty in the input, but has data in the output: data that "appeared"
+            appeared = empty(a_in, nodata_in) & ~empty(a_out.astype("float64"), nodata_out)
+            if appeared.any():
+                a_out[appeared] = nodata_out
+                band_out.WriteArray(a_out, 0, row)
+                changed += int(appeared.sum())
+        if changed:
+            band_out.FlushCache()
+            logger.warning(f"keep_input_nodata: {changed} output cell(s) had data where the input "
+                           f"is NoData; set back to NoData ({output_file}).")
+        return changed
+    finally:
+        ds_in, ds_out = None, None
+
+
 def overwrite_with_original(input_file: str, output_file: str) -> None:
     """
     Copy the non-elevation bands from ``input_file`` into ``output_file``
