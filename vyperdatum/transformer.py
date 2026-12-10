@@ -20,13 +20,49 @@ from vyperdatum.utils.raster_utils import (raster_metadata,
                                            overwrite_with_original,
                                            apply_nbs_band_standards,
                                            add_vyper_tag,
-                                           create_cutline_from_grid)
+                                           create_cutline_from_grid,
+                                           keep_input_nodata)
 from vyperdatum.utils.vdatum_rest_utils import vdatum_cross_validate
 from vyperdatum.drivers import vrbag, laz, npz, pdal_based, gparq, xyz
 from vyperdatum.pipeline import nwld_ITRF2020_steps, nwld_NAD832011_steps
 
 logger = logging.getLogger("root_logger")
 gdal.UseExceptions()
+
+
+def pipeline_warp_options(v_shift: bool) -> list:
+    """
+    GDAL warp options for the raster warp that applies the PROJ pipeline
+    (Pass 1, or the single warp when there is no cutline).
+
+    Parameters
+    ----------
+    v_shift: bool
+        True when the pipeline changes heights (a vertical datum step).
+
+    Returns
+    -------
+    list
+        A new list of options for ``gdal.Warp(..., warpOptions=...)``.
+    """
+    options = [
+        # When working out which part of the input is needed, check every
+        # point of a sampling grid (safer for pipelines with grids that have gaps).
+        "SAMPLE_GRID=YES",
+        "SAMPLE_STEPS=ALL",
+        # Decide whether an input cell is empty band by band. With GDAL's
+        # default "unified" NoData (one decision for all bands at once), a
+        # vertical grid that cannot be evaluated near its edge let GDAL fill an
+        # empty input cell with its neighbour's value: data appeared where the
+        # input had none (Xipe, BlueTopo BH47F5K6, cell col 388 / row 796).
+        # Per band, an empty input cell stays empty; cells with data are
+        # transformed exactly as before.
+        "UNIFIED_SRC_NODATA=NO",
+    ]
+    if v_shift:
+        # Let GDAL add the pipeline's vertical shift to each cell value.
+        options.append("APPLY_VERTICAL_SHIFT=YES")
+    return options
 
 
 def _remove_failed_output(output_file: str) -> None:
@@ -987,9 +1023,8 @@ class Transformer():
                                                                          )
             original_input_file = copy.deepcopy(input_file)
             original_metadata = copy.deepcopy(input_metadata)
-            wopt = ["SAMPLE_GRID=YES", "SAMPLE_STEPS=ALL"]
-            if v_shift:
-                wopt.append("APPLY_VERTICAL_SHIFT=YES")
+            # Warp options for the warp that applies the PROJ pipeline.
+            wopt = pipeline_warp_options(v_shift)
 
 
             # if cutline_path and overlap_pct < 50:
@@ -1181,6 +1216,11 @@ class Transformer():
             # overwrite_with_original falls back to GDAL resampling and
             # logs a warning (see its docstring).
             overwrite_with_original(original_input_file, output_file)
+
+            # Safety net: a vertical datum change must never add data. Wherever
+            # the input elevation is NoData, the output elevation is made NoData
+            # too (same pixel grid, GeoTIFF only; logs a warning if it fixes any).
+            keep_input_nodata(original_input_file, output_file)
 
             update_raster_wkt(output_file, self.crs_to.to_wkt())
             apply_nbs_band_standards(output_file)
