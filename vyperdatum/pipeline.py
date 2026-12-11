@@ -451,5 +451,15 @@ def nwld_NAD832011_steps(h0: str, v0: Optional[str], h1: str, v1: Optional[str])
         steps.append({"crs_from": "EPSG:6318", "crs_to": "EPSG:9755", "v_shift": False})
         steps.append({"crs_from": "EPSG:9755", "crs_to": h1, "v_shift": False})
     elif h1 not in NAD83_geo:
-        steps.append({"crs_from": "EPSG:6318", "crs_to": h1, "v_shift": False})
+        # Leave the same way we came in. When the horizontal CRS does not change, the input
+        # side went h0 -> h0's own geodetic CRS with no datum shift (e.g. EPSG:26910 -> EPSG:4269),
+        # so start the last step from h1's own geodetic CRS too (EPSG:4269 -> EPSG:26910, a map
+        # projection only). Starting from EPSG:6318 instead would make PROJ add a one-sided
+        # NAD83(2011) -> NAD83 datum shift (NADCON5) that moves x/y in a vertical-only change,
+        # and fails where the NADCON5 grids have no data (e.g. offshore west of 125 W).
+        # NAD27 and WGS 84 inputs are shifted explicitly on the input side, so they keep
+        # EPSG:6318 -> h1; so does a change to a different horizontal CRS.
+        same_horizontal = h1 == h0 and h0_geodetic not in (("EPSG", "4326"), ("EPSG", "4267"))
+        exit_from = ":".join(pp.CRS(h1).geodetic_crs.to_authority()) if same_horizontal else "EPSG:6318"
+        steps.append({"crs_from": exit_from, "crs_to": h1, "v_shift": False})
     return steps
