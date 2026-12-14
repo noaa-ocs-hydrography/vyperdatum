@@ -74,7 +74,7 @@ def test_ngvd29_steps(crs_from, crs_to, expected):
     ("EPSG:26919", "EPSG:26919+EPSG:5703",
      [{"crs_from": "EPSG:26919", "crs_to": "EPSG:4269", "v_shift": False},
       {"crs_from": "EPSG:6319", "crs_to": "EPSG:6318+EPSG:5703", "v_shift": True},
-      {"crs_from": "EPSG:6318", "crs_to": "EPSG:26919", "v_shift": False}]),
+      {"crs_from": "EPSG:4269", "crs_to": "EPSG:26919", "v_shift": False}]),
     ("EPSG:6349", "EPSG:6318+NOAA:98",
      [{"crs_from": "EPSG:6318+EPSG:5703", "crs_to": "EPSG:6318+NOAA:98", "v_shift": True}]),
     ("EPSG:32618", "EPSG:6318+EPSG:5703",
@@ -83,7 +83,11 @@ def test_ngvd29_steps(crs_from, crs_to, expected):
       {"crs_from": "EPSG:6319", "crs_to": "EPSG:6318+EPSG:5703", "v_shift": True}]),
     ])
 def test_non_nad27_steps_unchanged(crs_from, crs_to, expected):
-    """NAD83 and WGS84 inputs keep exactly the steps they had before NAD27 support."""
+    """
+    NAD83 and WGS84 inputs keep the steps they had before NAD27 support. Exception: a NAD83
+    UTM output with the same CRS as the input now leaves through EPSG:4269 (no NADCON5 datum
+    shift); see test_nad83_route.py.
+    """
     steps = nwld_NAD832011_steps(*crs_components(crs_from), *crs_components(crs_to))
     assert steps == expected, (f"Unexpected transformation steps for {crs_from} --> {crs_to}:"
                                f" {steps}")
